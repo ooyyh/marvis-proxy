@@ -27,6 +27,12 @@ test("4100404：命中后记本地冷却，窗口内不再打上游", () => {
   assert.match(loader, /riskCooldownUntil\.delete\(initial\.openid\)/, "成功后要清除冷却")
 })
 
+test("4100404：冷却随时间递增（1 → 5 → 15 → 30 分钟）", () => {
+  assert.match(loader, /riskStrikes/, "要有连续被拦计数")
+  assert.match(loader, /\[1, 5, 15, 30\]/, "递增档位")
+  assert.match(loader, /riskStrikes\.delete\(initial\.openid\)/, "成功后清零")
+})
+
 test("4100404：最终仍是 403（magpie 非重试语义）", () => {
   assert.match(loader, /return errorResponse\(\s*403,\s*"risk_blocked"/s, "最终状态码必须是 403")
 })

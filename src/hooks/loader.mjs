@@ -46,9 +46,14 @@ const RISK_BLOCK = /4100404|风控拦截/
  * 所以命中后本地记一个冷却时间，期间直接本地返回、不再打上游（窗口才能走得更快）。
  */
 const riskCooldownUntil = new Map()
-const riskCooldownMs = () => {
-  const v = Number(process.env.MARVIS_RISK_COOLDOWN_MS ?? 60_000)
-  return Number.isFinite(v) && v >= 0 ? v : 60_000
+/** openid → 连续被拦次数（成功后清零）。用来把冷却时间从 1 分钟递增到 5 / 15 / 30 分钟 */
+const riskStrikes = new Map()
+const riskCooldownMs = (openid) => {
+  const base = Number(process.env.MARVIS_RISK_COOLDOWN_MS ?? 60_000)
+  const safeBase = Number.isFinite(base) && base >= 0 ? base : 60_000
+  const n = (riskStrikes.get(openid) ?? 0) + 1
+  const mult = [1, 5, 15, 30][Math.min(n - 1, 3)]
+  return safeBase * mult
 }
 
 /** 登录态过期 */
@@ -662,6 +667,7 @@ export function loaderHook(input, options = {}) {
 
         if (response.ok) {
           riskCooldownUntil.delete(initial.openid)
+          riskStrikes.delete(initial.openid)
           return normalizeStreaming(response)
         }
 
@@ -711,7 +717,8 @@ export function loaderHook(input, options = {}) {
         }
         if (RISK_BLOCK.test(text)) {
           // 本地记冷却：窗口内不再往上打（等它自己过，而不是拿重试去续它）
-          const until = Date.now() + riskCooldownMs()
+          riskStrikes.set(initial.openid, (riskStrikes.get(initial.openid) ?? 0) + 1)
+          const until = Date.now() + riskCooldownMs(initial.openid)
           riskCooldownUntil.set(initial.openid, until)
           // ⚠ 4100404 必须 fail-fast：503 在 magpie 是「可重试」语义，宿主会把一次用户请求
           //   放大成多次上游请求（社区实测最多 7 次），反而拖长设备冷却。
