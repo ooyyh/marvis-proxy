@@ -119,13 +119,30 @@ async function withProfile(acct, loginType) {
   }
 }
 
+/**
+ * 本次登录用哪个 guid。
+ *
+ * 默认用本机官方客户端的 svid（= 和官方客户端同一台「设备」）。
+ * 实测 2026-12-18：同一账号、同一 IP，官方客户端正常、插件 403 ——
+ * qimei36 和 clientVersion 都一致，唯一剩下的差异就是 guid。
+ * 代价：同一 guid 只保留一个登录态（多账号会互相顶）；想回到「每号一个随机设备」
+ * 设环境变量 MARVIS_USE_SVID_GUID=0。
+ */
+function loginGuid() {
+  if (String(process.env.MARVIS_USE_SVID_GUID ?? "1") === "0") return newDeviceGuid()
+  try {
+    return deviceGuid() || newDeviceGuid()
+  } catch {
+    return newDeviceGuid()
+  }
+}
+
 /** 授权页登录（QQ / 微信），走隔离浏览器 */
 function oauthLogin(loginType, label, instructions) {  return {
     type: "oauth",
     label,
     async authorize() {
-      // ⚠ 每个账号一个独立 guid，而不是共用本机 svid —— 否则新号登录会把旧号顶掉
-      const guid = newDeviceGuid()
+      const guid = loginGuid()
       const url = authorizeUrl(loginType, guid)
       // 用 QQ/微信 回传的 state 关联这次登录与 guid（WX 的 state 本身就是 guid）
       const state = stateOfUrl(url) || guid
@@ -202,7 +219,7 @@ function manualPasteLogin(loginType, label, instructions) {
     type: "oauth",
     label,
     async authorize() {
-      const guid = newDeviceGuid()
+      const guid = loginGuid()
       const url = authorizeUrl(loginType, guid)
       pendingManual.remember(stateOfUrl(url) || guid, guid)
       return {

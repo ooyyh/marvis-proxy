@@ -38,6 +38,19 @@ const MODEL_ISSUE =
 /** 风控（设备/出口/账号累计判定）—— **fail-fast，绝不重试** */
 const RISK_BLOCK = /4100404|风控拦截/
 
+/**
+ * 4100404 的**本地冷却**：openid → 解封时间（ms）。
+ *
+ * 实测 2026-12-18：403 会成片出现（11:19–12:01、14:18–14:47 两段 30–45 分钟的窗口），
+ * 窗口内重试只是在同一个热窗口里加柴 —— 0.3.7 的 3 次重试把一条请求拖到 85 秒还是 403。
+ * 所以命中后本地记一个冷却时间，期间直接本地返回、不再打上游（窗口才能走得更快）。
+ */
+const riskCooldownUntil = new Map()
+const riskCooldownMs = () => {
+  const v = Number(process.env.MARVIS_RISK_COOLDOWN_MS ?? 60_000)
+  return Number.isFinite(v) && v >= 0 ? v : 60_000
+}
+
 /** 登录态过期 */
 const AUTH_EXPIRED = /4100403|登录态过期|未登录/
 
@@ -410,6 +423,18 @@ export function loaderHook(input, options = {}) {
         // 非 Marvis 视觉模型走本地网关时，优先复用调用方自己的鉴权头
         const incomingAuth = headerValue(init?.headers, ["authorization", "x-api-key"])
 
+        // 本地冷却：上一轮 4100404 的窗口还在 → 不要再往上游打（每打一次只续窗口）
+        const cooldownLeftMs = (riskCooldownUntil.get(initial.openid) ?? 0) - Date.now()
+        if (cooldownLeftMs > 0) {
+          const left = Math.ceil(cooldownLeftMs / 1000)
+          return errorResponse(
+            403,
+            "risk_blocked",
+            `冷却中：上一次 4100404 后还剩约 ${left} 秒（这段时间发请求只会续窗口；等它过去会自动恢复）。`,
+            { "Retry-After": String(left) },
+          )
+        }
+
         /**
          * 发一次上游请求。**每次都重新签 uskey** —— 它是一次性的：
          * 403 兜底重试若复用上一次的 uskey，会直接撞风控（`risk_blocked`），
@@ -635,7 +660,10 @@ export function loaderHook(input, options = {}) {
           return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${err?.message ?? err}`)
         }
 
-        if (response.ok) return normalizeStreaming(response)
+        if (response.ok) {
+          riskCooldownUntil.delete(initial.openid)
+          return normalizeStreaming(response)
+        }
 
         // —— 错误分流：只读 **错误** 的 body（成功响应绝不读，见文件头 ⚠）——
         let text = ""
@@ -662,7 +690,7 @@ export function loaderHook(input, options = {}) {
           //   · 每次 callUpstream 都重新出票（新 nonce / 新 uskey），不是把同一个请求重放
           //   · 成功就直接返回，用户无感
           //   · 有上限、有退避递增，绝不无限重试
-          const retries = Math.min(5, Math.max(0, Number(process.env.MARVIS_RISK_RETRIES ?? 3)))
+          const retries = Math.min(5, Math.max(0, Number(process.env.MARVIS_RISK_RETRIES ?? 1)))
           const waits = [700, 3000, 10000, 20000, 30000]
           for (let attempt = 0; attempt < retries; attempt++) {
             riskAttempts = attempt + 1
@@ -682,6 +710,9 @@ export function loaderHook(input, options = {}) {
           }
         }
         if (RISK_BLOCK.test(text)) {
+          // 本地记冷却：窗口内不再往上打（等它自己过，而不是拿重试去续它）
+          const until = Date.now() + riskCooldownMs()
+          riskCooldownUntil.set(initial.openid, until)
           // ⚠ 4100404 必须 fail-fast：503 在 magpie 是「可重试」语义，宿主会把一次用户请求
           //   放大成多次上游请求（社区实测最多 7 次），反而拖长设备冷却。
           //   官方 MarvisAgent 对 4100404 也是直接终止并提示，不重试。
