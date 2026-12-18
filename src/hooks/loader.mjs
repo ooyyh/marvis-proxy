@@ -650,17 +650,26 @@ export function loaderHook(input, options = {}) {
             "X-Magpie-Sign-In": "expired",
           })
         }
+        // 记录「为了绕过 4100404 额外重试了几次」，最终报错时要说清楚
+        let riskAttempts = 0
         if (RISK_BLOCK.test(text)) {
           // 实测（2026-12-18）：同一段文本、同一套头，11:55 被 4100404 拦、13:55 同一个号同样的
-          // 请求直接 200 —— 说明它是**按请求打分**、有概率性的，不是「这个号被永久拉黑」。
+          // 请求直接 200；150 条不同内容的压测 0 拦截 —— 它是**按请求打分**、有概率性的，
+          // 不是「这个号被永久拉黑」。
           //
-          // 所以命中后用**新票**再试，最多 2 次（等 0.7s / 2.5s）：
+          // 所以命中后用**新票**再试，默认 3 次、退避 0.7s / 3s / 10s（可用
+          // MARVIS_RISK_RETRIES 调 0–5）：
           //   · 每次 callUpstream 都重新出票（新 nonce / 新 uskey），不是把同一个请求重放
           //   · 成功就直接返回，用户无感
-          //   · 最多加约 3.2s；仍被拦才回 403，绝不无限重试
-          for (let attempt = 1; attempt <= 2; attempt++) {
+          //   · 有上限、有退避递增，绝不无限重试
+          const retries = Math.min(5, Math.max(0, Number(process.env.MARVIS_RISK_RETRIES ?? 3)))
+          const waits = [700, 3000, 10000, 20000, 30000]
+          for (let attempt = 0; attempt < retries; attempt++) {
+            riskAttempts = attempt + 1
             try {
-              await new Promise((r) => setTimeout(r, attempt === 1 ? 700 : 2500))
+              // 加一点抖动，避免三个重试和别的客户端撞在同一毫秒
+              const wait = waits[Math.min(attempt, waits.length - 1)] + Math.floor(Math.random() * 400)
+              await new Promise((r) => setTimeout(r, wait))
               const retry = await callUpstream(body)
               if (retry.ok) return normalizeStreaming(retry)
               const retryText = await retry.clone().text().catch(() => "")
@@ -680,7 +689,7 @@ export function loaderHook(input, options = {}) {
           return errorResponse(
             403,
             "risk_blocked",
-            "上游风控拦截（4100404，已用新票自动重试 2 次仍被拦）："
+            `上游风控拦截（4100404，已用新票自动重试 ${riskAttempts} 次仍被拦）：`
               + "这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，不是登录失效，也不是密钥错。"
               + "本次只影响这一条请求，不会标记登录失效。"
               + "建议隔几分钟再试；如果持续出现，先在官方客户端确认恢复，再只发一次 main-auto。"
