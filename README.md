@@ -1,6 +1,7 @@
 # 腾讯 Marvis · magpie 供应商插件（多账号 · single 协议修复版）
 
-> **本仓库是 [pigman18/magpie-marvis](https://github.com/pigman18/magpie-marvis)**：
+> **本仓库是 [pigman18/magpie-marvis](https://github.com/pigman18/magpie-marvis) 的维护分支，
+> 现托管在 [ooyyh/marvis-proxy](https://github.com/ooyyh/marvis-proxy)**：
 > 从 [zuanyhuan-sudo/magpie-marvis-fix](https://github.com/zuanyhuan-sudo/magpie-marvis-fix) 0.2.58 派生，
 > 并把 [pigman18/magpie-marvis-single](https://github.com/pigman18/magpie-marvis-single) 的实测可用请求形状
 > （`scene=chat`、`MarvisExt` 8 段含 `originOpenID`、Beacon 按 busInfo 现签 uskey、真实设备 guid）
@@ -73,7 +74,7 @@ Marvis 免费账号 **一个号每天 1000 万计费 token**（`total_tokens`）
 ## 装
 
 ```bash
-magpie plugin add pigman18/magpie-marvis
+magpie plugin add ooyyh/marvis-proxy
 ```
 
 > 这是 **0.2.59 single 协议修复分支**：上游 `MYCF711/magpie-marvis` 已暂停维护（停在 0.2.57，
