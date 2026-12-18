@@ -651,19 +651,25 @@ export function loaderHook(input, options = {}) {
           })
         }
         if (RISK_BLOCK.test(text)) {
-          // 实测（2026-12-18）：同一段文本、同一套头，11:55 被 4100404 拦、13:55 同样的请求直接 200
-          // —— 它是**按请求打分**、有概率性的，不是「这个号被永久拉黑」。
-          // 所以这里**重试一次**（callUpstream 每次都重新出票：新 nonce / 新 uskey）：
-          // 命中概率性的拦截就由这次重试救回来；真被持续拦也不会变成无限重试。
-          try {
-            await new Promise((r) => setTimeout(r, 700))
-            const retry = await callUpstream(body)
-            if (retry.ok) return normalizeStreaming(retry)
-            const retryText = await retry.clone().text().catch(() => "")
-            response = retry
-            text = retryText
-          } catch {
-            /* 重试本身失败就沿用第一次的结论 */
+          // 实测（2026-12-18）：同一段文本、同一套头，11:55 被 4100404 拦、13:55 同一个号同样的
+          // 请求直接 200 —— 说明它是**按请求打分**、有概率性的，不是「这个号被永久拉黑」。
+          //
+          // 所以命中后用**新票**再试，最多 2 次（等 0.7s / 2.5s）：
+          //   · 每次 callUpstream 都重新出票（新 nonce / 新 uskey），不是把同一个请求重放
+          //   · 成功就直接返回，用户无感
+          //   · 最多加约 3.2s；仍被拦才回 403，绝不无限重试
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              await new Promise((r) => setTimeout(r, attempt === 1 ? 700 : 2500))
+              const retry = await callUpstream(body)
+              if (retry.ok) return normalizeStreaming(retry)
+              const retryText = await retry.clone().text().catch(() => "")
+              response = retry
+              text = retryText
+              if (!RISK_BLOCK.test(text)) break
+            } catch {
+              break
+            }
           }
         }
         if (RISK_BLOCK.test(text)) {
@@ -674,7 +680,7 @@ export function loaderHook(input, options = {}) {
           return errorResponse(
             403,
             "risk_blocked",
-            "上游风控拦截（4100404，已用新票自动重试过一次仍被拦）："
+            "上游风控拦截（4100404，已用新票自动重试 2 次仍被拦）："
               + "这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，不是登录失效，也不是密钥错。"
               + "本次只影响这一条请求，不会标记登录失效。"
               + "建议隔几分钟再试；如果持续出现，先在官方客户端确认恢复，再只发一次 main-auto。"
