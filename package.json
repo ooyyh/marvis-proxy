@@ -1,42 +1,14 @@
 {
   "name": "magpie-marvis",
-  "version": "0.3.10",
-  "description": "magpie / OpenCode provider plugin for Tencent Marvis: its DeepSeek V4 Pro/Flash, Claude Opus/Sonnet 4.6, GPT-5.4, Hy3 and HY Vision models through the Marvis model gateway — no API key to paste, sign in with QQ or WeChat.",
+  "version": "0.9.0",
+  "description": "magpie / OpenCode provider plugin for Tencent Marvis: its DeepSeek V4.1 Flash (main + anti-downgrade), DeepSeek V4 Flash, Hy3, Claude Sonnet 4.6, Claude Opus 4.6, GPT-5.4 and HY-Vision 2.0 instruct models through the Marvis model gateway — no API key to paste, sign in with QQ or WeChat.",
   "type": "module",
   "main": "./index.mjs",
   "exports": "./index.mjs",
   "files": [
     "index.mjs",
     "src",
-    "panel/first-line.html",
-    "panel/first-line.css",
-    "panel/first-line.js",
-    "panel/vision.html",
-    "panel/vision.css",
-    "panel/vision.js",
-    "panel/vision-models.js",
-    "README.md",
-    "README-TEMPLATE.md",
-    "AGENTS.md",
-    "CHECKLIST.md",
-    "HOOKS.md",
-    "UPDATING.md",
-    "CHANGELOG.md",
-    "MULTI-PROVIDER.md",
-    "NOTICE.md",
-    "LICENSE",
-    "extract-contract.py",
-    "registry-entry.json",
-    "tests",
-    "scripts",
-    "examples",
-    "GUIDE.md",
-    "OFFICIAL-SOURCES.md",
-    "SCORING.md",
-    "CONTRIBUTING.md",
-    "tools",
-    "FIX-4100404.md",
-    "native"
+    "registry-entry.json"
   ],
   "keywords": [
     "magpie",
@@ -49,7 +21,6 @@
     "tencent",
     "deepseek"
   ],
-  "license": "MIT",
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
   },
@@ -68,7 +39,7 @@
           "zh": "视觉模型",
           "en": "Vision model"
         },
-        "file": "panel/vision.html"
+        "file": "src/panel/vision.html"
       },
       {
         "slot": "provider",
@@ -77,32 +48,22 @@
           "zh": "首行文本",
           "en": "First line text"
         },
-        "file": "panel/first-line.html"
+        "file": "src/panel/first-line.html"
       }
     ]
   },
-  "scripts": {
-    "test": "node --test",
-    "check": "node scripts/check.mjs",
-    "create": "node scripts/create.mjs",
-    "release": "node scripts/release.mjs",
-    "score": "node scripts/score.mjs",
-    "maintenance": "node scripts/check-maintenance.mjs",
-    "publish:npm": "node scripts/publish-npm.mjs"
-  },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ooyyh/marvis-proxy.git"
+    "url": "https://github.com/ooyyh/marvis-proxy"
   },
+  "homepage": "https://github.com/ooyyh/marvis-proxy",
   "bugs": {
     "url": "https://github.com/ooyyh/marvis-proxy/issues"
   },
-  "homepage": "https://github.com/ooyyh/marvis-proxy#readme",
-  "optionsExample": {
-    "_说明": "首行兜底：被上游内容过滤拦下时，把 system 首行换成不含任何 agent 产品名的句子重试一次。mode=off 只走内置白名单；blocked（默认）只在被拦后兜底；always 每个请求都换成 text。text 留空 = 内置兜底句 You are a helpful assistant.",
-    "firstLine": {
-      "mode": "blocked",
-      "text": ""
-    }
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node --test"
   }
 }

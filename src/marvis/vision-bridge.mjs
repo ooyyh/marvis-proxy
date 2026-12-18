@@ -298,7 +298,6 @@ async function describeImage(imageUrl, { modelId, account, incomingAuth, gateway
   const body = {
     model: slot || modelId,
     stream: true,
-    max_tokens: 1200,
     messages: [
       {
         role: "user",
@@ -326,7 +325,7 @@ async function describeImage(imageUrl, { modelId, account, incomingAuth, gateway
         guid: account?.guid,
         loginType: account?.loginType || "6",
       },
-      { model: slot, loginType: account?.loginType || "6", scene: "vision" },
+      { model: slot, loginType: account?.loginType || "6" },
     )
   } else {
     // 其他 provider / 路由：走 magpie 本地网关

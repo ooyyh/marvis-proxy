@@ -1,13 +1,10 @@
-// ② auth.methods —— 两条登录路
+// ② auth.methods —— QQ / 微信 登录
 //
 //   A. QQ / 微信 授权：自己起一个**隔离浏览器**（一次性 profile、伪装客户端 UA、
 //      抹掉 navigator.webdriver），用户在窗口里授权，插件在 CDP 的**请求阶段**拦下回调，
 //      再带本机 guid 把 code 换一次。
 //      → `{ url, opened: true, method: "auto", callback }`
 //        `opened: true` 让 magpie **不要**再开系统默认浏览器（否则弹两个窗口）。
-//
-//   B. 从本机 Marvis 导入：装了客户端且登录过的人，直接读进程内存里的登录态。
-//      → 同样 `opened: true` + `method: "auto"`，整个登录就是「点一下 → 读内存 → 成功」。
 //
 // ⚠ `authorize()` 必须**立刻**返回 —— 真正等用户的是 `callback()`。
 //   在这里 await 登录会和 magpie 双向死锁（HOOKS §四·陷阱1）。
@@ -28,9 +25,7 @@ import { authorizeUrl, parseCallback, deviceGuid, pastedInputOf, stateOf, extrac
 import { createDeviceRegistry, newDeviceGuid, stateOfUrl } from "../marvis/device.mjs"
 import { openIsolatedLogin, findBrowser } from "../marvis/browser.mjs"
 import { resolveAccount } from "../account-name.mjs"
-import { importFromDesktop, desktopAvailable } from "../marvis/desktop.mjs"
 import { fetchUserProfile, accountLabel } from "../marvis/profile.mjs"
-import { getClientAccount, resolveClientAccount, maskOpenid } from "../marvis/client-login.mjs"
 
 /**
  * 登录过程中的 state → 虚拟设备 guid。
@@ -61,7 +56,7 @@ const CALLBACK_PATTERN = "*marvis_oauth*"
 /** `-109` 的可执行提示：参数检查没通过，最常见是缺 guid */
 const PARAM_HINT =
   "  [提示] 服务端参数检查未通过（最常见是缺设备 guid）。这不是 code 过期，" +
-  "请把这条提示反馈给插件作者；也可以改用「从本机 Marvis 导入」——装了客户端并在里面登录过就能一键导入。"
+  "请把这条提示反馈给插件作者；也可以改用 QQ / 微信 登录。"
 
 /** 拦截没生效（浏览器自己把回调请求发了出去）时的追加提示 */
 const NOT_INTERCEPTED_HINT =
@@ -119,35 +114,13 @@ async function withProfile(acct, loginType) {
   }
 }
 
-/**
- * 本次登录用哪个 guid。
- *
- * 默认用本机官方客户端的 svid（= 和官方客户端同一台「设备」）。
- * 实测 2026-12-18：同一账号、同一 IP，官方客户端正常、插件 403 ——
- * qimei36 和 clientVersion 都一致，唯一剩下的差异就是 guid。
- * 代价：同一 guid 只保留一个登录态（多账号会互相顶）；想回到「每号一个随机设备」
- * 设环境变量 MARVIS_USE_SVID_GUID=0。
- */
-function loginGuid() {
-  // 0.3.8 曾把默认改成 svid（和官方客户端同设备），但实测并未解决 4100404，
-  // 而且同一 guid 只保留一个登录态 —— 会和官方客户端互相顶。默认回退成每号随机，
-  // 想要 svid 模式设 MARVIS_USE_SVID_GUID=1。
-  if (String(process.env.MARVIS_USE_SVID_GUID ?? "0") === "1") {
-    try {
-      return deviceGuid() || newDeviceGuid()
-    } catch {
-      return newDeviceGuid()
-    }
-  }
-  return newDeviceGuid()
-}
-
 /** 授权页登录（QQ / 微信），走隔离浏览器 */
 function oauthLogin(loginType, label, instructions) {  return {
     type: "oauth",
     label,
     async authorize() {
-      const guid = loginGuid()
+      // ⚠ 每个账号一个独立 guid，而不是共用本机 svid —— 否则新号登录会把旧号顶掉
+      const guid = newDeviceGuid()
       const url = authorizeUrl(loginType, guid)
       // 用 QQ/微信 回传的 state 关联这次登录与 guid（WX 的 state 本身就是 guid）
       const state = stateOfUrl(url) || guid
@@ -164,7 +137,7 @@ function oauthLogin(loginType, label, instructions) {  return {
           if (!browser) {
             throw new Error(
               "没有找到可用的 Chromium 内核浏览器（Chrome / Edge / 360 / QQ 浏览器都行）。" +
-                "请装一个，或改用「从本机 Marvis 导入」。",
+                "请装一个，或改用 QQ / 微信 登录。",
             )
           }
 
@@ -184,7 +157,7 @@ function oauthLogin(loginType, label, instructions) {  return {
           if (!virtualGuid) {
             throw new Error(
               "登录流程已失效（找不到这次登录的设备标识）。请重新点一次登录，" +
-                "或改用「从本机 Marvis 导入」。",
+                "或改用 QQ / 微信 登录。",
             )
           }
 
@@ -224,7 +197,7 @@ function manualPasteLogin(loginType, label, instructions) {
     type: "oauth",
     label,
     async authorize() {
-      const guid = loginGuid()
+      const guid = newDeviceGuid()
       const url = authorizeUrl(loginType, guid)
       pendingManual.remember(stateOfUrl(url) || guid, guid)
       return {
@@ -285,62 +258,6 @@ export function methods() {
         "2) 用微信扫码并确认\n" +
         "3) 授权完成后窗口会自己关掉，回到 magpie 即可",
     ),
-    {
-      type: "oauth",
-      label: "从本机 Marvis 导入（需已安装并登录）",
-      async authorize() {
-        const ok = await desktopAvailable()
-        return {
-          // ⚠ 必须 opened: true + method: "auto"，否则 magpie 会去开这个 url
-          //   （之前给 about:blank 弹了一次「没有可打开此链接的应用」）
-          url: "",
-          opened: true,
-          method: "auto",
-          instructions: ok
-            ? "已检测到本机 Marvis 客户端，正在读取登录态…"
-            : "本机没找到运行中的 Marvis 客户端。请先打开 Marvis 并登录，或改用 QQ / 微信 登录。",
-          async callback() {
-            const acct = await importFromDesktop()
-            const loginType = acct.loginType === "2" ? "WX" : "QC"
-            const base = authOf(await withProfile(acct, loginType))
-            // 客户端里的 token 是 Marvis 客户端会话，模型网关按 single 实测的 login-type=6 发；
-            // 卡片名仍保留 QQ·/微信· 前缀（accountId 已在上一步算好）。
-            return { ...base, metadata: { ...base.metadata, loginType: "6" } }
-          },
-        }
-      },
-    },
-    {
-      // single 的导入路径：不要求客户端进程正在运行，直接读客户端日志/缓存。
-      // 适合「客户端登录过、但 magpie 运行时客户端没开」的场景。
-      type: "oauth",
-      label: "从本机 Marvis 登录日志导入（无需运行客户端）",
-      async authorize() {
-        let found = null
-        try {
-          found = resolveClientAccount()
-        } catch {
-          found = null
-        }
-        return {
-          url: "",
-          opened: true,
-          method: "auto",
-          instructions: found
-            ? `已找到本机 Marvis 登录态（Marvis · ${maskOpenid(found.openid)}），点完成后导入。`
-            : "本机没找到 Marvis 登录态。请先打开 Marvis 客户端并登录一次（之后可以关掉），再回来点完成。",
-          async callback() {
-            const acct = await getClientAccount()
-            const base = authOf({ ...acct, loginType: acct.loginType ?? "6" })
-            return {
-              ...base,
-              accountId: `Marvis · ${maskOpenid(acct.openid)}`,
-              metadata: { ...base.metadata, loginType: "6" },
-            }
-          },
-        }
-      },
-    },
     // 无头 / NAS：没有浏览器也没有 Windows 客户端时走这两条
     manualPasteLogin(
       "QC",

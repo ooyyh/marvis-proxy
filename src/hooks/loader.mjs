@@ -38,24 +38,6 @@ const MODEL_ISSUE =
 /** 风控（设备/出口/账号累计判定）—— **fail-fast，绝不重试** */
 const RISK_BLOCK = /4100404|风控拦截/
 
-/**
- * 4100404 的**本地冷却**：openid → 解封时间（ms）。
- *
- * 实测 2026-12-18：403 会成片出现（11:19–12:01、14:18–14:47 两段 30–45 分钟的窗口），
- * 窗口内重试只是在同一个热窗口里加柴 —— 0.3.7 的 3 次重试把一条请求拖到 85 秒还是 403。
- * 所以命中后本地记一个冷却时间，期间直接本地返回、不再打上游（窗口才能走得更快）。
- */
-const riskCooldownUntil = new Map()
-/** openid → 连续被拦次数（成功后清零）。用来把冷却时间从 1 分钟递增到 5 / 15 / 30 分钟 */
-const riskStrikes = new Map()
-const riskCooldownMs = (openid) => {
-  const base = Number(process.env.MARVIS_RISK_COOLDOWN_MS ?? 60_000)
-  const safeBase = Number.isFinite(base) && base >= 0 ? base : 60_000
-  const n = (riskStrikes.get(openid) ?? 0) + 1
-  const mult = [1, 5, 15, 30][Math.min(n - 1, 3)]
-  return safeBase * mult
-}
-
 /** 登录态过期 */
 const AUTH_EXPIRED = /4100403|登录态过期|未登录/
 
@@ -389,20 +371,6 @@ export function loaderHook(input, options = {}) {
       fetch: async (target, init) => {
         // ⚠ 每次请求都现读开关：magpie 的 option() 本来就是现查的，改了立刻生效
         const firstLine = firstLineOption(input, options)
-        /**
-         * 点名模型要不要真的走它自己（scene=agent_chat）。
-         *
-         * chat 路由会把**所有**模型降级成 deepseek-v4-flash；只有 agent_chat 才按 model 走。
-         * 默认开（点 4.1 就该拿到 4.1）；出现 4100404 时可以关掉，退回 v4-flash。
-         */
-        const realModelScene = () => {
-          try {
-            const v = input?.magpie?.option?.(PROVIDER, "real_model_scene")
-            return typeof v === "boolean" ? v : true
-          } catch {
-            return true
-          }
-        }
         const url = typeof target === "string" ? target : target instanceof URL ? target.href : target.url
 
         // 非补全请求（/models 之类）原样放行 —— 上游没有这个端点，交给上层兜底。
@@ -428,18 +396,6 @@ export function loaderHook(input, options = {}) {
         // 非 Marvis 视觉模型走本地网关时，优先复用调用方自己的鉴权头
         const incomingAuth = headerValue(init?.headers, ["authorization", "x-api-key"])
 
-        // 本地冷却：上一轮 4100404 的窗口还在 → 不要再往上游打（每打一次只续窗口）
-        const cooldownLeftMs = (riskCooldownUntil.get(initial.openid) ?? 0) - Date.now()
-        if (cooldownLeftMs > 0) {
-          const left = Math.ceil(cooldownLeftMs / 1000)
-          return errorResponse(
-            403,
-            "risk_blocked",
-            `冷却中：上一次 4100404 后还剩约 ${left} 秒（这段时间发请求只会续窗口；等它过去会自动恢复）。`,
-            { "Retry-After": String(left) },
-          )
-        }
-
         /**
          * 发一次上游请求。**每次都重新签 uskey** —— 它是一次性的：
          * 403 兜底重试若复用上一次的 uskey，会直接撞风控（`risk_blocked`），
@@ -451,14 +407,6 @@ export function loaderHook(input, options = {}) {
             // uskey 必须与本次请求上下文（conv/resp/scene/model/nonce/openid）绑定。
             // 每次真正发请求都重新生成一套 identity；403 兜底重试也会走这里，所以不会复用旧票。
             let payloadModel = DEFAULT_MODEL
-            // ⚠ 只对「带图 + 原生视觉槽位」换 scene，别的一律留 chat。
-            //
-            //   实测 2026-12-18：把点名模型改成 scene=agent_chat 能真的拿到 4.1
-            //   （served=deepseek-v4.1-flash-official），但随后整个账号开始 4100404
-            //   —— 官方客户端同时刻正常，说明是**请求形状**被判成非客户端，不是真封号。
-            //   这与 0.2.59 的结论一致（它正是把 agent_chat 改成 chat 才修掉 4100404）。
-            //   所以：4.1 会被降级成 v4-flash（chat 路由），这是**故意的安全取舍**。
-            let scene = ""
             try {
               const payloadText =
                 typeof payload === "string"
@@ -468,10 +416,6 @@ export function loaderHook(input, options = {}) {
                     : String(payload ?? "")
               const parsed = JSON.parse(payloadText)
               payloadModel = canonicalModelId(parsed?.model) || DEFAULT_MODEL
-              // 带图 + 原生视觉槽位 → scene=vision；否则 chat 会把图路由给看不见图的纯文本模型
-              // 视觉槽位要 vision；点名模型要 agent_chat（否则被网关降级成 v4-flash）
-              if (hasImageParts(parsed?.messages) && isNativeVisionSlot(payloadModel)) scene = "vision"
-              else if (realModelScene() && !/-auto$/.test(payloadModel)) scene = "agent_chat"
             } catch {
               /* 不是 JSON 就用默认槽位，交给上游判 */
             }
@@ -480,7 +424,6 @@ export function loaderHook(input, options = {}) {
               model: payloadModel,
               // 账号自己的登录类型（客户端登录态是 6；QQ/微信 OAuth 是 1/2）
               loginType: creds.loginType || "6",
-              ...(scene ? { scene } : {}),
             })
           } catch (err) {
             throw new HeaderUnavailable(err?.message ?? String(err))
@@ -665,11 +608,7 @@ export function loaderHook(input, options = {}) {
           return errorResponse(503, "upstream_unreachable", `连不上 Marvis 网关：${err?.message ?? err}`)
         }
 
-        if (response.ok) {
-          riskCooldownUntil.delete(initial.openid)
-          riskStrikes.delete(initial.openid)
-          return normalizeStreaming(response)
-        }
+        if (response.ok) return normalizeStreaming(response)
 
         // —— 错误分流：只读 **错误** 的 body（成功响应绝不读，见文件头 ⚠）——
         let text = ""
@@ -684,42 +623,7 @@ export function loaderHook(input, options = {}) {
             "X-Magpie-Sign-In": "expired",
           })
         }
-        // 记录「为了绕过 4100404 额外重试了几次」，最终报错时要说清楚
-        let riskAttempts = 0
         if (RISK_BLOCK.test(text)) {
-          // 实测（2026-12-18）：同一段文本、同一套头，11:55 被 4100404 拦、13:55 同一个号同样的
-          // 请求直接 200；150 条不同内容的压测 0 拦截 —— 它是**按请求打分**、有概率性的，
-          // 不是「这个号被永久拉黑」。
-          //
-          // 所以命中后用**新票**再试，默认 3 次、退避 0.7s / 3s / 10s（可用
-          // MARVIS_RISK_RETRIES 调 0–5）：
-          //   · 每次 callUpstream 都重新出票（新 nonce / 新 uskey），不是把同一个请求重放
-          //   · 成功就直接返回，用户无感
-          //   · 有上限、有退避递增，绝不无限重试
-          const retries = Math.min(5, Math.max(0, Number(process.env.MARVIS_RISK_RETRIES ?? 1)))
-          const waits = [700, 3000, 10000, 20000, 30000]
-          for (let attempt = 0; attempt < retries; attempt++) {
-            riskAttempts = attempt + 1
-            try {
-              // 加一点抖动，避免三个重试和别的客户端撞在同一毫秒
-              const wait = waits[Math.min(attempt, waits.length - 1)] + Math.floor(Math.random() * 400)
-              await new Promise((r) => setTimeout(r, wait))
-              const retry = await callUpstream(body)
-              if (retry.ok) return normalizeStreaming(retry)
-              const retryText = await retry.clone().text().catch(() => "")
-              response = retry
-              text = retryText
-              if (!RISK_BLOCK.test(text)) break
-            } catch {
-              break
-            }
-          }
-        }
-        if (RISK_BLOCK.test(text)) {
-          // 本地记冷却：窗口内不再往上打（等它自己过，而不是拿重试去续它）
-          riskStrikes.set(initial.openid, (riskStrikes.get(initial.openid) ?? 0) + 1)
-          const until = Date.now() + riskCooldownMs(initial.openid)
-          riskCooldownUntil.set(initial.openid, until)
           // ⚠ 4100404 必须 fail-fast：503 在 magpie 是「可重试」语义，宿主会把一次用户请求
           //   放大成多次上游请求（社区实测最多 7 次），反而拖长设备冷却。
           //   官方 MarvisAgent 对 4100404 也是直接终止并提示，不重试。
@@ -727,10 +631,11 @@ export function loaderHook(input, options = {}) {
           return errorResponse(
             403,
             "risk_blocked",
-            `上游风控拦截（4100404，已用新票自动重试 ${riskAttempts} 次仍被拦）：`
-              + "这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，不是登录失效，也不是密钥错。"
-              + "本次只影响这一条请求，不会标记登录失效。"
-              + "建议隔几分钟再试；如果持续出现，先在官方客户端确认恢复，再只发一次 main-auto。"
+            "上游风控拦截（4100404）：这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，"
+              + "不是登录失效，也不是密钥错。插件已按 single 实测形状出票；本次是 fail-fast，"
+              + "不会自动重试——官方客户端遇到 4100404 也是直接终止，重试只会拖长冷却。"
+              + "请先停用并等待冷却（数分钟到数小时，严重时 1–3 天），先在官方客户端确认恢复，"
+              + "再只发一次 main-auto。换账号没用，换 IP、换 UA 也无效。"
               + `原始返回：${text.slice(0, 300)}`,
           )
         }

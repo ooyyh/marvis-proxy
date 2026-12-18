@@ -1,7 +1,7 @@
 // 视觉模型快照 —— 给面板提供「全部视觉模型」列表
 //
 // 面板在 magpie 的沙箱里不能 fetch（connect-src 'none'），所以由插件（有网络）从
-// 本地网关 GET /v1/models 拉一份快照，写成同源脚本 panel/vision-models.generated.js；
+// 本地网关 GET /v1/models 拉一份快照，写成同源脚本 src/panel/vision-models.generated.js；
 // 面板用 <script> 加载它，不自己发请求。
 //
 // 只写安装目录（路径里有 node_modules）里的文件，避免把用户的 provider 列表
@@ -59,7 +59,7 @@ function targetFile() {
   if (explicit) return explicit
   // 写一个本地生成文件，不覆盖仓库里的占位 vision-models.js；
   // 路径安装（C:\...）和 node_modules 安装都能用，文件已 gitignore。
-  return join(PACKAGE_ROOT, "panel", "vision-models.generated.js")
+  return join(HERE, "panel", "vision-models.generated.js")
 }
 
 /** 拉一次快照；失败静默（面板会退回内置列表） */
