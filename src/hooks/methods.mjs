@@ -129,12 +129,17 @@ async function withProfile(acct, loginType) {
  * 设环境变量 MARVIS_USE_SVID_GUID=0。
  */
 function loginGuid() {
-  if (String(process.env.MARVIS_USE_SVID_GUID ?? "1") === "0") return newDeviceGuid()
-  try {
-    return deviceGuid() || newDeviceGuid()
-  } catch {
-    return newDeviceGuid()
+  // 0.3.8 曾把默认改成 svid（和官方客户端同设备），但实测并未解决 4100404，
+  // 而且同一 guid 只保留一个登录态 —— 会和官方客户端互相顶。默认回退成每号随机，
+  // 想要 svid 模式设 MARVIS_USE_SVID_GUID=1。
+  if (String(process.env.MARVIS_USE_SVID_GUID ?? "0") === "1") {
+    try {
+      return deviceGuid() || newDeviceGuid()
+    } catch {
+      return newDeviceGuid()
+    }
   }
+  return newDeviceGuid()
 }
 
 /** 授权页登录（QQ / 微信），走隔离浏览器 */
