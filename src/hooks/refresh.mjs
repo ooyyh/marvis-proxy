@@ -35,6 +35,19 @@ const lock = createRefreshLock()
 const FATAL_CODES = new Set([-107, -101])
 
 /**
+ * `-114 / msg:42002` —— 上游说「这个登录态已经结束了」。
+ *
+ * 实测（2026-12-17，同一台机器、同一时刻）：
+ *   · 已过期的微信号 → `{"code":-114,"msg":"type:business, code:-114, msg:42002","user_info":null}`
+ *   · 仍然有效的 QQ 号 → `{"code":0,"msg":"RC_SUCCESS","user_info":{...,"expires_in":"2592000"}}`
+ *
+ * ⚠ 不能无条件当终止：只有「参数过了」而且**本地记的 expires 也已经过去**时才成立。
+ *   还有效的号突然回 -114 更可能是上游抖动/限流 —— 那种情况继续留在重试队列里，
+ *   不要把它打成「需要重新登录」（宁可多试几次，也不要误踢一个能用的号）。
+ */
+const EXPIRED_SESSION_CODES = new Set([-114])
+
+/**
  * ⚠⚠ 签名是 `(auth, provider)` —— **第一个参数是账号对象，不是 getter**。
  *
  *   HOOKS 第五节的对照表（magpie 官方契约）：
@@ -115,7 +128,12 @@ export function refreshHook() {
           `续期失败（code=${json?.code ?? "?"}）：${json?.msg ?? text.slice(0, 200)}`,
         )
         // ⚠ 只有「参数过了、会话/token 校验失败」才算登录失效
-        if (FATAL_CODES.has(biz)) err.signIn = "expired"
+        //   -114 还要加一个条件：本地记的 expires 也已经过去（见 EXPIRED_SESSION_CODES）
+        const before = Number(auth?.expires ?? 0)
+        const alreadyPast = Number.isFinite(before) && before > 0 && before <= Date.now()
+        if (FATAL_CODES.has(biz) || (EXPIRED_SESSION_CODES.has(biz) && alreadyPast)) {
+          err.signIn = "expired"
+        }
         throw err
       }
 

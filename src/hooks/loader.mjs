@@ -407,6 +407,14 @@ export function loaderHook(input, options = {}) {
             // uskey 必须与本次请求上下文（conv/resp/scene/model/nonce/openid）绑定。
             // 每次真正发请求都重新生成一套 identity；403 兜底重试也会走这里，所以不会复用旧票。
             let payloadModel = DEFAULT_MODEL
+            // ⚠ 只对「带图 + 原生视觉槽位」换 scene，别的一律留 chat。
+            //
+            //   实测 2026-12-18：把点名模型改成 scene=agent_chat 能真的拿到 4.1
+            //   （served=deepseek-v4.1-flash-official），但随后整个账号开始 4100404
+            //   —— 官方客户端同时刻正常，说明是**请求形状**被判成非客户端，不是真封号。
+            //   这与 0.2.59 的结论一致（它正是把 agent_chat 改成 chat 才修掉 4100404）。
+            //   所以：4.1 会被降级成 v4-flash（chat 路由），这是**故意的安全取舍**。
+            let visionScene = false
             try {
               const payloadText =
                 typeof payload === "string"
@@ -416,6 +424,8 @@ export function loaderHook(input, options = {}) {
                     : String(payload ?? "")
               const parsed = JSON.parse(payloadText)
               payloadModel = canonicalModelId(parsed?.model) || DEFAULT_MODEL
+              // 带图 + 原生视觉槽位 → scene=vision；否则 chat 会把图路由给看不见图的纯文本模型
+              visionScene = hasImageParts(parsed?.messages) && isNativeVisionSlot(payloadModel)
             } catch {
               /* 不是 JSON 就用默认槽位，交给上游判 */
             }
@@ -424,6 +434,7 @@ export function loaderHook(input, options = {}) {
               model: payloadModel,
               // 账号自己的登录类型（客户端登录态是 6；QQ/微信 OAuth 是 1/2）
               loginType: creds.loginType || "6",
+              ...(visionScene ? { scene: "vision" } : {}),
             })
           } catch (err) {
             throw new HeaderUnavailable(err?.message ?? String(err))

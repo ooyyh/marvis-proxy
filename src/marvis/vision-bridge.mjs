@@ -326,7 +326,7 @@ async function describeImage(imageUrl, { modelId, account, incomingAuth, gateway
         guid: account?.guid,
         loginType: account?.loginType || "6",
       },
-      { model: slot, loginType: account?.loginType || "6" },
+      { model: slot, loginType: account?.loginType || "6", scene: "vision" },
     )
   } else {
     // 其他 provider / 路由：走 magpie 本地网关

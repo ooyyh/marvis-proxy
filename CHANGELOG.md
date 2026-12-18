@@ -3,6 +3,49 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.3.3 — 2026-12-18
+
+**修（带图请求被路由给看不见图的纯文本模型）；同时确认 `agent_chat` 是 4100404 的触发点，不要用**
+
+网关**按 `Marvis-Scene` 路由，不看 `model` 字段**。实测（同一账号、同一句提示、只差 scene）：
+
+- `hunyuan-turbos-vision` + 图片 + `scene=chat` → `served=deepseek-v4-flash-volcengine`，
+  问「图是什么颜色」答 blue / green / white（全是猜的；`prompt_tokens` 一样会涨，所以看 token 数发现不了）
+- 同一张纯红图 + `scene=vision` → `served=HY-Vision-2.0-instruct`，答 Red（正确）
+
+改法：
+
+- `loader`：**带图且目标是原生视觉槽位**（`hunyuan-turbos-vision` / `venus-vision-llm`）时用 `scene: "vision"`；
+  其余一律保持 `chat`
+- `vision-bridge`：取图描述请求也用 `scene: "vision"` —— 否则桥拿到的是纯文本模型的胡说，
+  主模型再基于那段胡说回答（表现是「桥在跑，描述全错」）
+
+> **`scene=agent_chat` 被明确放弃**（2026-12-18 实测）：它能真的拿到点名模型
+> （`deepseek-v4.1-flash-official`，3/3 稳定），但随后整个账号开始 `4100404 请求被风控拦截`；
+> **同一时刻官方客户端正常**，说明是请求形状被判成非客户端，不是真封号。
+> 这与 0.2.59 的结论一致（那一版正是把 `agent_chat` 改成 `chat` 才修掉 4100404）。
+> 所以：点名 4.1 / pro 会被 `chat` 路由降级成 `deepseek-v4-flash-volcengine` —— 这是**故意的安全取舍**，
+> 要真模型就得自己承担 4100404 的代价。
+
+> 另记：4.1 是**推理模型**，会把 `max_tokens` 先花在 `reasoning_content` 上。
+> 实测 `max_tokens=60` → 60 全给思考、`finish_reason=length`、`content=""`（看起来像「不能用」）；
+> `max_tokens=200` 才有正文。调用方不要把输出上限压得太小。
+
+## 0.3.2 — 2026-12-17
+
+**修（5 个号在 12-15/16 静静过期：续期窗口只有 5 分钟，且 `-114` 被当成「稍后再试」）**
+
+- `REFRESH_LEAD_MS` 5 分钟 → **1 小时**。这个值就是**容忍窗口**，不是「提前量」：
+  上游只会在 token **还活着时**续期，5 分钟等于「到期前那 5 分钟必须开着 magpie，
+  而且那一次刷新不能失败」。实测 12-15/16 那批号就是在到期前 5 分钟那一次失败、
+  之后再试恒定 `-114`，再也救不回来。1 小时给到约一半 TTL 的容忍度
+  （仍 < 微信 2 小时 TTL，不会退化成每周期都续）
+- `-114 / msg:42002` 在**本地 `expires` 已过去**时标 `signIn: "expired"`，
+  不再无限重试。实测同一时刻：已过期的微信号回 `{"code":-114,"msg":"...42002","user_info":null}`，
+  仍然有效的 QQ 号回 `{"code":0,"msg":"RC_SUCCESS","expires_in":"2592000"}`
+  —— 所以 -114 是「这个登录态结束了」，但只在 expires 也过期时才判定，避免误踢还能用的号
+- 已过期的号被正确标成「需要重新登录」之后，路由不会再挑到它们反复 401
+
 ## 0.3.1 — 2026-12-10
 
 **改（视觉模型面板显示真实 provider）**
