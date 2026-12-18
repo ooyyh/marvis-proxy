@@ -3,6 +3,21 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与规矩见 [UPDATING.md](./UPDATING.md)。
 
+## 0.3.4 — 2026-12-18
+
+**新增（点名 4.1 / pro 真的按 `model` 走）；并更正 0.3.3 的一个归因**
+
+- 网关按 `Marvis-Scene` 选后端：`chat` 会把**所有**模型降级成 `deepseek-v4-flash`，
+  只有 `agent_chat` 才按 `model` 走。同一账号、同一句提示实测：
+  - `scene=chat` → `served=deepseek-v4-flash-volcengine`
+  - `scene=agent_chat` → `served=deepseek-v4.1-flash-official`（连续 3 次）
+- 新增开关 **`real_model_scene`**（默认 **true**）：点名非 `*-auto` 的模型时发 `agent_chat`；
+  关掉就一律回 `chat`（= 永远 v4-flash）。`main-auto` 等自动槽位不受影响
+- **更正**：0.3.3 把 4100404 归因给 `agent_chat` 是错的。复现结果：同一份文本 / 同一套头，
+  **直连插件 loader → 200，走 magpie 网关 → 403**；`agent_chat` 直连连续 3 次 200。
+  也就是说触发点在网关那一段（仍在定位），与 scene 无关
+- 视觉不变：带图 + 原生视觉槽位仍走 `scene: "vision"`
+
 ## 0.3.3 — 2026-12-18
 
 **修（带图请求被路由给看不见图的纯文本模型）；同时确认 `agent_chat` 是 4100404 的触发点，不要用**

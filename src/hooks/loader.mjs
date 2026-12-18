@@ -371,6 +371,20 @@ export function loaderHook(input, options = {}) {
       fetch: async (target, init) => {
         // ⚠ 每次请求都现读开关：magpie 的 option() 本来就是现查的，改了立刻生效
         const firstLine = firstLineOption(input, options)
+        /**
+         * 点名模型要不要真的走它自己（scene=agent_chat）。
+         *
+         * chat 路由会把**所有**模型降级成 deepseek-v4-flash；只有 agent_chat 才按 model 走。
+         * 默认开（点 4.1 就该拿到 4.1）；出现 4100404 时可以关掉，退回 v4-flash。
+         */
+        const realModelScene = () => {
+          try {
+            const v = input?.magpie?.option?.(PROVIDER, "real_model_scene")
+            return typeof v === "boolean" ? v : true
+          } catch {
+            return true
+          }
+        }
         const url = typeof target === "string" ? target : target instanceof URL ? target.href : target.url
 
         // 非补全请求（/models 之类）原样放行 —— 上游没有这个端点，交给上层兜底。
@@ -414,7 +428,7 @@ export function loaderHook(input, options = {}) {
             //   —— 官方客户端同时刻正常，说明是**请求形状**被判成非客户端，不是真封号。
             //   这与 0.2.59 的结论一致（它正是把 agent_chat 改成 chat 才修掉 4100404）。
             //   所以：4.1 会被降级成 v4-flash（chat 路由），这是**故意的安全取舍**。
-            let visionScene = false
+            let scene = ""
             try {
               const payloadText =
                 typeof payload === "string"
@@ -425,7 +439,9 @@ export function loaderHook(input, options = {}) {
               const parsed = JSON.parse(payloadText)
               payloadModel = canonicalModelId(parsed?.model) || DEFAULT_MODEL
               // 带图 + 原生视觉槽位 → scene=vision；否则 chat 会把图路由给看不见图的纯文本模型
-              visionScene = hasImageParts(parsed?.messages) && isNativeVisionSlot(payloadModel)
+              // 视觉槽位要 vision；点名模型要 agent_chat（否则被网关降级成 v4-flash）
+              if (hasImageParts(parsed?.messages) && isNativeVisionSlot(payloadModel)) scene = "vision"
+              else if (realModelScene() && !/-auto$/.test(payloadModel)) scene = "agent_chat"
             } catch {
               /* 不是 JSON 就用默认槽位，交给上游判 */
             }
@@ -434,7 +450,7 @@ export function loaderHook(input, options = {}) {
               model: payloadModel,
               // 账号自己的登录类型（客户端登录态是 6；QQ/微信 OAuth 是 1/2）
               loginType: creds.loginType || "6",
-              ...(visionScene ? { scene: "vision" } : {}),
+              ...(scene ? { scene } : {}),
             })
           } catch (err) {
             throw new HeaderUnavailable(err?.message ?? String(err))

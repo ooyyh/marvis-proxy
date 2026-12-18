@@ -180,6 +180,22 @@ export const PLUGIN_OPTIONS = Object.freeze([
       zh: "之后每个请求的 system 首行都会被换掉，包括本来能正常通过的那些。",
     },
   }),
+  Object.freeze({
+    key: "real_model_scene",
+    label: "Route a named model to its real backend (scene=agent_chat)",
+    labels: {
+      zh: "点名模型时用真实后端（scene=agent_chat）",
+      "zh-TW": "點名模型時用真實後端（scene=agent_chat）",
+    },
+    // 关掉就一律用 chat：网关会把所有模型降级成 deepseek-v4-flash。
+    default: true,
+    placement: "top",
+    confirm:
+      "Named models will ask the gateway for themselves instead of the default chat backend. If you see 4100404, turn this off.",
+    confirms: {
+      zh: "点名 4.1 / pro 时会真的走它们自己（不再被降级成 v4-flash）。如果出现 4100404，把这个关掉即可。",
+    },
+  }),
 ])
 
 /**
