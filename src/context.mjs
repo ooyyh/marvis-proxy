@@ -127,6 +127,8 @@ const TABLE = [
   ["claude-opus-4-6", "claude-opus-4-6", 1_000_000, { reasoning: true, tools: true, vision: true }],
   ["gpt-5.4", "gpt-5.4-2026-03-05", 1_000_000, { reasoning: true, tools: true, vision: true }],
   ["hunyuan-turbos-vision", "HY-Vision-2.0-instruct", 32_000, { vision: true }],
+  ["deepseek-v4.1-flash-official", "deepseek-v4.1-flash-official", 1_000_000, { reasoning: true, tools: true }],
+  ["deepseek-v4.1-flash-external", "deepseek-v4.1-flash-external", 1_000_000, { reasoning: true, tools: true }],
 ]
 
 /**
@@ -193,6 +195,21 @@ export const PLUGIN_OPTIONS = Object.freeze([
     confirm: "Every request will have its system prompt's first line replaced, including the ones that would work as they are.",
     confirms: {
       zh: "之后每个请求的 system 首行都会被换掉，包括本来能正常通过的那些。",
+    },
+  }),
+  Object.freeze({
+    key: "real_model_scene",
+    label: "Route a named model to its real backend (scene=agent_chat)",
+    labels: {
+      zh: "点名模型时用真实后端（scene=agent_chat）",
+      "zh-TW": "點名模型時用真實後端（scene=agent_chat）",
+    },
+    default: true,
+    placement: "top",
+    confirm:
+      "Named models will ask the gateway for themselves instead of the default chat backend. If you see 4100404, turn this off.",
+    confirms: {
+      zh: "点名 4.1 / pro 时会真的走它们自己（不再被降级成 v4-flash）。如果出现 4100404，把这个关掉即可。",
     },
   }),
 ])

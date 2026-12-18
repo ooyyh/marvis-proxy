@@ -148,6 +148,20 @@ function firstLineOption(input, options) {
 }
 
 /**
+ * 点名模型时是否走真实后端（scene=agent_chat）。
+ * 默认开：chat 路由会把所有模型降级成 deepseek-v4-flash；
+ * 关掉就一律用 chat（出现 4100404 时可作为逃生开关）。
+ */
+function realModelScene(input) {
+  try {
+    const v = input?.magpie?.option?.(PROVIDER, "real_model_scene")
+    return typeof v === "boolean" ? v : true
+  } catch {
+    return true
+  }
+}
+
+/**
  * 把 system 消息的**第一行**整行换掉（第二行起原样）。
  *
  * 只动第一条 system 消息 —— 再往后的 system 不是身份句的常见位置，改了反而多余。
@@ -407,6 +421,7 @@ export function loaderHook(input, options = {}) {
             // uskey 必须与本次请求上下文（conv/resp/scene/model/nonce/openid）绑定。
             // 每次真正发请求都重新生成一套 identity；403 兜底重试也会走这里，所以不会复用旧票。
             let payloadModel = DEFAULT_MODEL
+            let scene = ""
             try {
               const payloadText =
                 typeof payload === "string"
@@ -416,6 +431,10 @@ export function loaderHook(input, options = {}) {
                     : String(payload ?? "")
               const parsed = JSON.parse(payloadText)
               payloadModel = canonicalModelId(parsed?.model) || DEFAULT_MODEL
+              // 带图 + 原生视觉槽位 → scene=vision；否则 chat 会把图路由给看不见图的纯文本模型。
+              // 点名模型（非 -auto）→ scene=agent_chat；chat 路由会把所有模型降级成 deepseek-v4-flash。
+              if (hasImageParts(parsed?.messages) && isNativeVisionSlot(payloadModel)) scene = "vision"
+              else if (realModelScene(input) && !/-auto$/.test(payloadModel)) scene = "agent_chat"
             } catch {
               /* 不是 JSON 就用默认槽位，交给上游判 */
             }
@@ -424,6 +443,7 @@ export function loaderHook(input, options = {}) {
               model: payloadModel,
               // 账号自己的登录类型（客户端登录态是 6；QQ/微信 OAuth 是 1/2）
               loginType: creds.loginType || "6",
+              ...(scene ? { scene } : {}),
             })
           } catch (err) {
             throw new HeaderUnavailable(err?.message ?? String(err))
