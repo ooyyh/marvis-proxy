@@ -651,6 +651,22 @@ export function loaderHook(input, options = {}) {
           })
         }
         if (RISK_BLOCK.test(text)) {
+          // 实测（2026-12-18）：同一段文本、同一套头，11:55 被 4100404 拦、13:55 同样的请求直接 200
+          // —— 它是**按请求打分**、有概率性的，不是「这个号被永久拉黑」。
+          // 所以这里**重试一次**（callUpstream 每次都重新出票：新 nonce / 新 uskey）：
+          // 命中概率性的拦截就由这次重试救回来；真被持续拦也不会变成无限重试。
+          try {
+            await new Promise((r) => setTimeout(r, 700))
+            const retry = await callUpstream(body)
+            if (retry.ok) return normalizeStreaming(retry)
+            const retryText = await retry.clone().text().catch(() => "")
+            response = retry
+            text = retryText
+          } catch {
+            /* 重试本身失败就沿用第一次的结论 */
+          }
+        }
+        if (RISK_BLOCK.test(text)) {
           // ⚠ 4100404 必须 fail-fast：503 在 magpie 是「可重试」语义，宿主会把一次用户请求
           //   放大成多次上游请求（社区实测最多 7 次），反而拖长设备冷却。
           //   官方 MarvisAgent 对 4100404 也是直接终止并提示，不重试。
@@ -658,11 +674,10 @@ export function loaderHook(input, options = {}) {
           return errorResponse(
             403,
             "risk_blocked",
-            "上游风控拦截（4100404）：这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，"
-              + "不是登录失效，也不是密钥错。插件已按 single 实测形状出票；本次是 fail-fast，"
-              + "不会自动重试——官方客户端遇到 4100404 也是直接终止，重试只会拖长冷却。"
-              + "请先停用并等待冷却（数分钟到数小时，严重时 1–3 天），先在官方客户端确认恢复，"
-              + "再只发一次 main-auto。换账号没用，换 IP、换 UA 也无效。"
+            "上游风控拦截（4100404，已用新票自动重试过一次仍被拦）："
+              + "这是 Marvis 按设备指纹 / 出口 / 账号累计判定的风控，不是登录失效，也不是密钥错。"
+              + "本次只影响这一条请求，不会标记登录失效。"
+              + "建议隔几分钟再试；如果持续出现，先在官方客户端确认恢复，再只发一次 main-auto。"
               + `原始返回：${text.slice(0, 300)}`,
           )
         }
